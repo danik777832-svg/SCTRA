@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D/2D Tank Prototype</title>
+    <!-- Tailwind CSS for clean HUD styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- PeerJS for Serverless P2P Multiplayer -->
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #game-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        .hud-glass {
+            background: rgba(15, 23, 42, 0.7);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(148, 163, 184, 0.25);
+        }
+        .key-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 1.75rem;
+            height: 1.75rem;
+            padding: 0 0.4rem;
+            border-radius: 0.375rem;
+            font-weight: 700;
+            font-size: 0.75rem;
+            background: rgba(30, 41, 59, 0.9);
+            border: 1px solid rgba(148, 163, 184, 0.4);
+            border-bottom-width: 3px;
+            color: #f8fafc;
+        }
+        .key-active {
+            background: #10b981;
+            border-color: #059669;
+            color: #022c22;
+            transform: translateY(1px);
+        }
+        .control-btn {
+            touch-action: none;
+        }
+        .control-btn:active, .control-btn.active {
+            transform: scale(0.95);
+            background: rgba(16, 185, 129, 0.8);
+            color: #022c22;
+        }
+    </style>
+</head>
+<body>
+    <!-- Full-screen Three.js Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Top-Left: Title & Camera Mode Indicator -->
+    <div class="fixed top-4 left-4 z-10 flex flex-col gap-2">
+        <div class="hud-glass px-4 py-2.5 rounded-xl shadow-lg pointer-events-none">
+            <h1 class="text-slate-100 font-bold text-lg tracking-wide flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                TANK // V0.3
+            </h1>
+            <p class="text-slate-300 text-xs mt-0.5">
+                Camera: <span id="camera-mode-label" class="font-semibold text-emerald-400">3D CHASE</span>
+            </p>
+        </div>
+        <div class="flex items-center gap-2">
+            <button id="btn-toggle-console" class="hud-glass w-fit px-3 py-1.5 rounded-lg text-[11px] font-mono text-slate-300 hover:text-emerald-400 hover:border-emerald-400 transition cursor-pointer shadow-lg flex items-center gap-2">
+                <span>>_</span> CONSOLE <span class="text-slate-500">[~]</span>
+            </button>
+            <button id="btn-toggle-mp" class="hud-glass w-fit px-3 py-1.5 rounded-lg text-[11px] font-mono text-slate-300 hover:text-sky-400 hover:border-sky-400 transition cursor-pointer shadow-lg flex items-center gap-1.5">
+                <span id="mp-dot" class="w-2 h-2 rounded-full bg-slate-500"></span> MULTIPLAYER
+            </button>
+        </div>
+    </div>
+
+    <!-- Multiplayer Panel (PeerJS) -->
+    <div id="mp-panel" class="fixed top-28 left-4 z-20 hidden w-[90vw] sm:w-72 hud-glass rounded-xl shadow-2xl p-3 font-mono text-xs border border-slate-600/50 space-y-2.5">
+        <div class="flex items-center justify-between border-b border-slate-700/60 pb-1.5">
+            <span class="text-sky-400 font-bold tracking-wider text-[10px]">ONLINE ROOM (P2P)</span>
+            <button id="btn-close-mp" class="text-slate-400 hover:text-rose-400 cursor-pointer font-bold">✕</button>
+        </div>
+        <div id="mp-status" class="text-[11px] text-slate-300">Status: <span class="text-amber-300">Offline</span></div>
+        <div class="flex gap-1.5">
+            <button id="btn-host" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-1.5 rounded-lg transition cursor-pointer text-[11px]">HOST</button>
+            <button id="btn-copy-id" class="hidden flex-1 bg-slate-700 hover:bg-slate-600 text-sky-300 font-bold py-1.5 rounded-lg transition cursor-pointer text-[11px]">COPY ID</button>
+        </div>
+        <div class="flex gap-1.5 pt-1 border-t border-slate-700/40">
+            <input id="mp-join-input" type="text" placeholder="Room ID (e.g. TANK-1234)" class="w-full bg-slate-900/80 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+            <button id="btn-join" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1 rounded-lg transition cursor-pointer text-[11px]">JOIN</button>
+        </div>
+    </div>
+
+    <!-- In-Game Debug Console Panel -->
+    <div id="debug-console" class="fixed top-28 left-4 z-20 hidden w-[90vw] sm:w-80 hud-glass rounded-xl shadow-2xl overflow-hidden flex flex-col font-mono text-xs border border-slate-600/50">
+        <div class="bg-slate-900/80 px-3 py-2 flex items-center justify-between border-b border-slate-700/60">
+            <span class="text-emerald-400 font-bold tracking-wider text-[10px]">DEBUG CONSOLE</span>
+            <div class="flex items-center gap-3 text-[10px] text-slate-400">
+                <span>FPS: <strong id="dbg-fps" class="text-slate-100">60</strong></span>
+                <button id="btn-close-console" class="text-slate-400 hover:text-rose-400 cursor-pointer font-bold">✕</button>
+            </div>
+        </div>
+        <div id="console-logs" class="p-2.5 h-40 overflow-y-auto space-y-1 text-[11px] text-slate-300 bg-slate-950/60">
+            <div class="text-emerald-400/90">[SYS] Console initialized. Type 'help' for commands.</div>
+        </div>
+        <form id="console-form" class="flex border-t border-slate-700/60 bg-slate-900/90">
+            <span class="px-2 py-2 text-emerald-400 font-bold">></span>
+            <input id="console-input" type="text" autocomplete="off" placeholder="help, reset, speed 30, cam 2d..." class="w-full bg-transparent py-2 pr-2 text-slate-100 placeholder-slate-500 focus:outline-none text-[11px]" />
+        </form>
+    </div>
+
+    <!-- Top-Right: Controls Legend (Desktop) -->
+    <div class="fixed top-4 right-4 z-10 hidden sm:block">
+        <div class="hud-glass p-3.5 rounded-xl shadow-lg text-slate-200 text-xs space-y-2">
+            <div class="flex items-center justify-between gap-4">
+                <span class="text-slate-400 uppercase font-semibold tracking-wider text-[10px]">Drive</span>
+                <div class="flex items-center gap-1">
+                    <span id="key-w" class="key-badge">W</span>
+                    <span id="key-a" class="key-badge">A</span>
+                    <span id="key-s" class="key-badge">S</span>
+                    <span id="key-d" class="key-badge">D</span>
+                </div>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+                <span class="text-slate-400 uppercase font-semibold tracking-wider text-[10px]">Camera</span>
+                <div class="flex items-center gap-1.5">
+                    <button id="btn-cam-3d" class="key-badge cursor-pointer hover:border-emerald-400 transition" title="3D View (Q)">Q: 3D</button>
+                    <button id="btn-cam-2d" class="key-badge cursor-pointer hover:border-emerald-400 transition" title="2D Top-Down View (E)">E: 2D</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom Center: Camera Quick Toggle (Great for both Desktop & Mobile) -->
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-10 flex gap-2 sm:hidden">
+        <button id="mobile-cam-3d" class="hud-glass control-btn px-4 py-2 rounded-full text-xs font-bold text-slate-100 shadow-lg">Q • 3D</button>
+        <button id="mobile-cam-2d" class="hud-glass control-btn px-4 py-2 rounded-full text-xs font-bold text-slate-100 shadow-lg">E • 2D</button>
+    </div>
+
+    <!-- Bottom-Right: Mobile Touch Controls -->
+    <div class="fixed bottom-16 right-4 z-10 grid grid-cols-3 gap-1.5 sm:hidden">
+        <div></div>
+        <button id="touch-w" class="hud-glass control-btn w-12 h-12 rounded-xl text-slate-100 font-bold text-lg flex items-center justify-center shadow-lg">W</button>
+        <div></div>
+        <button id="touch-a" class="hud-glass control-btn w-12 h-12 rounded-xl text-slate-100 font-bold text-lg flex items-center justify-center shadow-lg">A</button>
+        <button id="touch-s" class="hud-glass control-btn w-12 h-12 rounded-xl text-slate-100 font-bold text-lg flex items-center justify-center shadow-lg">S</button>
+        <button id="touch-d" class="hud-glass control-btn w-12 h-12 rounded-xl text-slate-100 font-bold text-lg flex items-center justify-center shadow-lg">D</button>
+    </div>
+
+    <!-- Bottom-Left: Minimal Telemetry -->
+    <div class="fixed bottom-4 left-4 z-10 pointer-events-none hidden sm:block">
+        <div class="hud-glass px-3 py-1.5 rounded-lg text-[11px] font-mono text-slate-300 flex gap-3">
+            <span>SPD: <strong id="hud-speed" class="text-emerald-400">0.0</strong></span>
+            <span>POS: <strong id="hud-pos" class="text-slate-100">0, 0</strong></span>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. Scene, Camera & Renderer Setup
+        // ==========================================
+        const canvas = document.getElementById('game-canvas');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0f172a);
+        scene.fog = new THREE.FogExp2(0x0f172a, 0.0085);
+
+        const camera = new THREE.PerspectiveCamera(
+            55,
+            window.innerWidth / window.innerHeight,
+            0.1,
+            500
+        );
+
+        const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        // ==========================================
+        // 2. Lighting
+        // ==========================================
+        const ambientLight = new THREE.AmbientLight(0xcbd5e1, 0.55);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+        dirLight.position.set(30, 55, 25);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.near = 10;
+        dirLight.shadow.camera.far = 150;
+        const shadowSize = 55;
+        dirLight.shadow.camera.left = -shadowSize;
+        dirLight.shadow.camera.right = shadowSize;
+        dirLight.shadow.camera.top = shadowSize;
+        dirLight.shadow.camera.bottom = -shadowSize;
+        scene.add(dirLight);
+
+        // ==========================================
+        // 3. Environment & Obstacles
+        // ==========================================
+        const MAP_SIZE = 120;
+
+        // Ground Plane
+        const groundGeo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE);
+        const groundMat = new THREE.MeshStandardMaterial({
+            color: 0x1e293b,
+            roughness: 0.9,
+            metalness: 0.1
+        });
+        const ground = new THREE.Mesh(groundGeo, groundMat);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // Tactical Grid Helper
+        const gridHelper = new THREE.GridHelper(MAP_SIZE, 40, 0x38bdf8, 0x334155);
+        gridHelper.position.y = 0.02;
+        scene.add(gridHelper);
+
+        // Boundary Walls
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
+        const wallHeight = 3;
+        const wallThickness = 2;
+        const halfMap = MAP_SIZE / 2;
+
+        function createWall(w, h, d, x, z) {
+            const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+            wall.position.set(x, h / 2, z);
+            wall.castShadow = true;
+            wall.receiveShadow = true;
+            scene.add(wall);
+        }
+        createWall(MAP_SIZE + wallThickness * 2, wallHeight, wallThickness, 0, -halfMap - wallThickness / 2);
+        createWall(MAP_SIZE + wallThickness * 2, wallHeight, wallThickness, 0, halfMap + wallThickness / 2);
+        createWall(wallThickness, wallHeight, MAP_SIZE, -halfMap - wallThickness / 2, 0);
+        createWall(wallThickness, wallHeight, MAP_SIZE, halfMap + wallThickness / 2, 0);
+
+        // Scatter Cover Blocks for Visual Reference
+        const obstacles = [];
+        const boxMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6, metalness: 0.2 });
+        const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 });
+
+        const obstaclePositions = [
+            { x: -16, z: -16, w: 6, h: 3.5, d: 6 },
+            { x: 18, z: -14, w: 8, h: 2.5, d: 4 },
+            { x: -20, z: 18, w: 4, h: 4, d: 9 },
+            { x: 22, z: 20, w: 7, h: 3, d: 7 },
+            { x: 0, z: -28, w: 12, h: 2.5, d: 3 },
+            { x: 32, z: 0, w: 3, h: 5, d: 10 },
+            { x: -34, z: -4, w: 5, h: 2, d: 5 },
+            { x: 10, z: 32, w: 6, h: 3, d: 4 }
+        ];
+
+        obstaclePositions.forEach((p, idx) => {
+            const mesh = new THREE.Mesh(
+                new THREE.BoxGeometry(p.w, p.h, p.d),
+                idx % 3 === 0 ? accentMat : boxMat
+            );
+            mesh.position.set(p.x, p.h / 2, p.z);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            scene.add(mesh);
+            obstacles.push({
+                minX: p.x - p.w / 2,
+                maxX: p.x + p.w / 2,
+                minZ: p.z - p.d / 2,
+                maxZ: p.z + p.d / 2
+            });
+        });
+
+        // ==========================================
+        // 4. Build the Player Tank
+        // ==========================================
+        const tank = new THREE.Group();
+
+        // Materials
+        const hullMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.45, metalness: 0.35 });
+        const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8, metalness: 0.4 });
+        const turretMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.4, metalness: 0.4 });
+        const barrelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.7 });
+
+        // Hull Body
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.9, 3.6), hullMat);
+        hull.position.y = 0.75;
+        hull.castShadow = true;
+        hull.receiveShadow = true;
+        tank.add(hull);
+
+        // Front Indicator Stripe (helps see direction in 2D top-down view)
+        const frontStripe = new THREE.Mesh(
+            new THREE.BoxGeometry(1.8, 0.12, 0.45),
+            new THREE.MeshBasicMaterial({ color: 0xfef08a })
+        );
+        frontStripe.position.set(0, 1.22, -1.45);
+        tank.add(frontStripe);
+
+        // Left & Right Tracks
+        const leftTrack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 3.9), darkMat);
+        leftTrack.position.set(-1.35, 0.45, 0);
+        leftTrack.castShadow = true;
+        tank.add(leftTrack);
+
+        const rightTrack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 3.9), darkMat);
+        rightTrack.position.set(1.35, 0.45, 0);
+        rightTrack.castShadow = true;
+        tank.add(rightTrack);
+
+        // Turret
+        const turret = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.75, 1.8), turretMat);
+        turret.position.set(0, 1.55, 0.15);
+        turret.castShadow = true;
+        tank.add(turret);
+
+        // Hatch
+        const hatch = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.2, 16), darkMat);
+        hatch.position.set(0, 1.98, 0.35);
+        tank.add(hatch);
+
+        // Cannon Barrel (points forward along -Z)
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 2.8, 12), barrelMat);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(0, 1.55, -1.8);
+        barrel.castShadow = true;
+        tank.add(barrel);
+
+        // Muzzle Brake
+        const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.35, 12), darkMat);
+        muzzle.rotation.x = Math.PI / 2;
+        muzzle.position.set(0, 1.55, -3.15);
+        tank.add(muzzle);
+
+        scene.add(tank);
+
+        // ==========================================
+        // 5. Input & Camera Mode State
+        // ==========================================
+        const keys = { w: false, s: false, a: false, d: false };
+        let cameraMode = '3D'; // '3D' or '2D'
+        const cameraModeLabel = document.getElementById('camera-mode-label');
+
+        // ==========================================
+        // 5b. In-Game Debug Console
+        // ==========================================
+        const debugConsoleEl = document.getElementById('debug-console');
+        const consoleLogsEl = document.getElementById('console-logs');
+        const consoleForm = document.getElementById('console-form');
+        const consoleInput = document.getElementById('console-input');
+        const dbgFpsEl = document.getElementById('dbg-fps');
+        let consoleOpen = false;
+
+        function logToConsole(msg, colorClass = 'text-slate-300') {
+            const line = document.createElement('div');
+            line.className = colorClass;
+            line.textContent = msg;
+            consoleLogsEl.appendChild(line);
+            consoleLogsEl.scrollTop = consoleLogsEl.scrollHeight;
+        }
+
+        function toggleConsole() {
+            consoleOpen = !consoleOpen;
+            debugConsoleEl.classList.toggle('hidden', !consoleOpen);
+            if (consoleOpen) {
+                setTimeout(() => consoleInput.focus(), 50);
+            } else {
+                consoleInput.blur();
+            }
+        }
+
+        document.getElementById('btn-toggle-console').addEventListener('click', toggleConsole);
+        document.getElementById('btn-close-console').addEventListener('click', toggleConsole);
+
+        function setCameraMode(mode) {
+            if (cameraMode !== mode) {
+                cameraMode = mode;
+                logToConsole(`[CAM] Switched to ${mode === '3D' ? '3D CHASE' : '2D TOP-DOWN'}`, 'text-sky-400');
+            }
+            cameraModeLabel.textContent = mode === '3D' ? '3D CHASE' : '2D TOP-DOWN';
+            cameraModeLabel.className = mode === '3D'
+                ? 'font-semibold text-emerald-400'
+                : 'font-semibold text-sky-400';
+        }
+
+        function updateKeyVisuals() {
+            ['w', 'a', 's', 'd'].forEach(k => {
+                const el = document.getElementById(`key-${k}`);
+                if (el) el.classList.toggle('key-active', keys[k]);
+            });
+        }
+
+        window.addEventListener('keydown', (e) => {
+            // Toggle console with ~ / ` key
+            if (e.key === '`' || e.key === '~') {
+                e.preventDefault();
+                toggleConsole();
+                return;
+            }
+            // Don't drive the tank while typing inside the console input
+            if (document.activeElement === consoleInput) return;
+
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) {
+                keys[key] = true;
+                updateKeyVisuals();
+            } else if (key === 'q') {
+                setCameraMode('3D');
+            } else if (key === 'e') {
+                setCameraMode('2D');
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) {
+                keys[key] = false;
+                updateKeyVisuals();
+            }
+        });
+
+        consoleForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const raw = consoleInput.value.trim();
+            if (!raw) return;
+            logToConsole(`> ${raw}`, 'text-slate-100');
+            consoleInput.value = '';
+
+            const parts = raw.toLowerCase().split(/\s+/);
+            const cmd = parts[0];
+            const arg = parts[1];
+
+            if (cmd === 'help') {
+                logToConsole('Commands: help, reset, pos, speed <n>, cam <3d|2d>, clear', 'text-amber-300');
+            } else if (cmd === 'clear') {
+                consoleLogsEl.innerHTML = '';
+            } else if (cmd === 'reset') {
+                tank.position.set(0, 0, 0);
+                tank.rotation.y = 0;
+                speed = 0;
+                logToConsole('[OK] Tank reset to origin (0, 0).', 'text-emerald-400');
+            } else if (cmd === 'pos') {
+                logToConsole(`[POS] x=${tank.position.x.toFixed(2)}, z=${tank.position.z.toFixed(2)}, rot=${(tank.rotation.y * 180 / Math.PI).toFixed(1)}°`, 'text-sky-300');
+            } else if (cmd === 'speed') {
+                const val = parseFloat(arg);
+                if (!isNaN(val) && val > 0 && val <= 100) {
+                    maxForwardSpeed = val;
+                    logToConsole(`[OK] Max forward speed set to ${val}`, 'text-emerald-400');
+                } else {
+                    logToConsole('[ERR] Usage: speed <1-100>', 'text-rose-400');
+                }
+            } else if (cmd === 'cam') {
+                if (arg === '2d') setCameraMode('2D');
+                else if (arg === '3d') setCameraMode('3D');
+                else logToConsole('[ERR] Usage: cam <3d|2d>', 'text-rose-400');
+            } else {
+                logToConsole(`[ERR] Unknown command: "${cmd}". Type 'help'.`, 'text-rose-400');
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) {
+                keys[key] = false;
+                updateKeyVisuals();
+            }
+        });
+
+        // Desktop clickable camera badges
+        document.getElementById('btn-cam-3d').addEventListener('click', () => setCameraMode('3D'));
+        document.getElementById('btn-cam-2d').addEventListener('click', () => setCameraMode('2D'));
+        document.getElementById('mobile-cam-3d').addEventListener('click', () => setCameraMode('3D'));
+        document.getElementById('mobile-cam-2d').addEventListener('click', () => setCameraMode('2D'));
+
+        // Mobile Touch Controls
+        function bindTouchButton(id, key) {
+            const btn = document.getElementById(id);
+            const start = (e) => { e.preventDefault(); keys[key] = true; btn.classList.add('active'); };
+            const end = (e) => { e.preventDefault(); keys[key] = false; btn.classList.remove('active'); };
+            btn.addEventListener('touchstart', start);
+            btn.addEventListener('touchend', end);
+            btn.addEventListener('touchcancel', end);
+            btn.addEventListener('mousedown', start);
+            btn.addEventListener('mouseup', end);
+            btn.addEventListener('mouseleave', end);
+        }
+        bindTouchButton('touch-w', 'w');
+        bindTouchButton('touch-s', 's');
+        bindTouchButton('touch-a', 'a');
+        bindTouchButton('touch-d', 'd');
+
+        // ==========================================
+        // 6. Physics & Movement Loop
+        // ==========================================
+        let speed = 0;
+        let maxForwardSpeed = 16;
+        const maxReverseSpeed = -9;
+        const acceleration = 22;
+        const friction = 14;
+        const turnSpeed = 2.1; // radians per second
+        const tankRadius = 2.0;
+
+        const hudSpeed = document.getElementById('hud-speed');
+        const hudPos = document.getElementById('hud-pos');
+
+        // Camera smooth interpolation vectors
+        const desiredCamPos = new THREE.Vector3();
+        const desiredLookAt = new THREE.Vector3();
+        const currentLookAt = new THREE.Vector3(0, 1, 0);
+
+        let lastTime = performance.now();
+        let fpsFrames = 0;
+        let fpsTimer = 0;
+        let wasColliding = false;
+
+        function checkCollision(x, z) {
+            if (x < -halfMap + tankRadius || x > halfMap - tankRadius ||
+                z < -halfMap + tankRadius || z > halfMap - tankRadius) {
+                return true;
+            }
+            // Obstacle boxes
+            for (const o of obstacles) {
+                if (x + tankRadius > o.minX && x - tankRadius < o.maxX &&
+                    z + tankRadius > o.minZ && z - tankRadius < o.maxZ) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function update(dt) {
+            // Turning (A = left, D = right)
+            if (keys.a) tank.rotation.y += turnSpeed * dt;
+            if (keys.d) tank.rotation.y -= turnSpeed * dt;
+
+            // Acceleration (W = forward, S = backward)
+            if (keys.w) {
+                speed += acceleration * dt;
+            } else if (keys.s) {
+                speed -= acceleration * dt;
+            } else {
+                // Natural deceleration / friction
+                if (speed > 0) speed = Math.max(0, speed - friction * dt);
+                if (speed < 0) speed = Math.min(0, speed + friction * dt);
+            }
+            speed = Math.max(maxReverseSpeed, Math.min(maxForwardSpeed, speed));
+
+            // Calculate next position along tank's local -Z axis
+            const dirX = -Math.sin(tank.rotation.y);
+            const dirZ = -Math.cos(tank.rotation.y);
+            const nextX = tank.position.x + dirX * speed * dt;
+            const nextZ = tank.position.z + dirZ * speed * dt;
+
+            // Simple sliding collision check
+            let collided = false;
+            if (!checkCollision(nextX, tank.position.z)) {
+                tank.position.x = nextX;
+            } else {
+                speed *= 0.2;
+                collided = true;
+            }
+            if (!checkCollision(tank.position.x, nextZ)) {
+                tank.position.z = nextZ;
+            } else {
+                speed *= 0.2;
+                collided = true;
+            }
+            if (collided && !wasColliding && Math.abs(speed) > 0.5) {
+                logToConsole(`[COL] Impact at (${tank.position.x.toFixed(1)}, ${tank.position.z.toFixed(1)})`, 'text-amber-400');
+            }
+            wasColliding = collided;
+
+            // Update Camera Target based on mode (3D vs 2D)
+            if (cameraMode === '3D') {
+                const offsetBack = 14;
+                const offsetUp = 8.5;
+                desiredCamPos.set(
+                    tank.position.x - dirX * offsetBack,
+                    tank.position.y + offsetUp,
+                    tank.position.z - dirZ * offsetBack
+                );
+                desiredLookAt.set(
+                    tank.position.x + dirX * 4,
+                    tank.position.y + 1.5,
+                    tank.position.z + dirZ * 4
+                );
+            } else {
+                // 2D Top-Down Tactical View
+                desiredCamPos.set(tank.position.x, 42, tank.position.z + 0.01);
+                desiredLookAt.set(tank.position.x, 0, tank.position.z);
+            }
+
+            // Smooth transition between 3D and 2D views
+            const lerpFactor = Math.min(1, dt * 6);
+            camera.position.lerp(desiredCamPos, lerpFactor);
+            currentLookAt.lerp(desiredLookAt, lerpFactor);
+            camera.lookAt(currentLookAt);
+
+            // Update Telemetry HUD
+            hudSpeed.textContent = Math.abs(speed).toFixed(1);
+            hudPos.textContent = `${Math.round(tank.position.x)}, ${Math.round(tank.position.z)}`;
+
+            // Update FPS counter inside debug console
+            fpsFrames++;
+            fpsTimer += dt;
+            if (fpsTimer >= 0.5) {
+                dbgFpsEl.textContent = Math.round(fpsFrames / fpsTimer);
+                fpsFrames = 0;
+                fpsTimer = 0;
+            }
+        }
+
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min((now - lastTime) / 1000, 0.05);
+            lastTime = now;
+
+            update(dt);
+            renderer.render(scene, camera);
+        }
+
+        // Responsive Resize Handler
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Start game loop on load
+        window.onload = function () {
+            lastTime = performance.now();
+            animate(lastTime);
+        };
+
+        // ==========================================
+        // 7. Multiplayer (PeerJS WebRTC)
+        // ==========================================
+        const mpPanel = document.getElementById('mp-panel');
+        const mpStatus = document.getElementById('mp-status');
+        const mpDot = document.getElementById('mp-dot');
+        const btnHost = document.getElementById('btn-host');
+        const btnCopyId = document.getElementById('btn-copy-id');
+        const btnJoin = document.getElementById('btn-join');
+        const mpJoinInput = document.getElementById('mp-join-input');
+
+        let peer = null;
+        let connections = [];
+        let remoteTanks = {};
+        let currentRoomId = null;
+
+        function toggleMpPanel() {
+            mpPanel.classList.toggle('hidden');
+        }
+        document.getElementById('btn-toggle-mp').addEventListener('click', toggleMpPanel);
+        document.getElementById('btn-close-mp').addEventListener('click', toggleMpPanel);
+
+        function setMpStatus(text, colorClass, dotClass) {
+            mpStatus.innerHTML = `Status: <span class="${colorClass}">${text}</span>`;
+            mpDot.className = `w-2 h-2 rounded-full ${dotClass}`;
+        }
+
+        function createRemoteTank(id, colorHex = 0x38bdf8) {
+            const group = new THREE.Group();
+            const rHull = new THREE.Mesh(
+                new THREE.BoxGeometry(2.4, 0.9, 3.6),
+                new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45, metalness: 0.35 })
+            );
+            rHull.position.y = 0.75;
+            rHull.castShadow = true;
+            group.add(rHull);
+
+            const rStripe = new THREE.Mesh(
+                new THREE.BoxGeometry(1.8, 0.12, 0.45),
+                new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+            );
+            rStripe.position.set(0, 1.22, -1.45);
+            group.add(rStripe);
+
+            const rLeft = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 3.9), darkMat);
+            rLeft.position.set(-1.35, 0.45, 0);
+            group.add(rLeft);
+
+            const rRight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 3.9), darkMat);
+            rRight.position.set(1.35, 0.45, 0);
+            group.add(rRight);
+
+            const rTurret = new THREE.Mesh(
+                new THREE.BoxGeometry(1.6, 0.75, 1.8),
+                new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4, metalness: 0.4 })
+            );
+            rTurret.position.set(0, 1.55, 0.15);
+            rTurret.castShadow = true;
+            group.add(rTurret);
+
+            const rBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 2.8, 12), barrelMat);
+            rBarrel.rotation.x = Math.PI / 2;
+            rBarrel.position.set(0, 1.55, -1.8);
+            group.add(rBarrel);
+
+            scene.add(group);
+            remoteTanks[id] = group;
+            return group;
+        }
+
+        function removeRemoteTank(id) {
+            if (remoteTanks[id]) {
+                scene.remove(remoteTanks[id]);
+                delete remoteTanks[id];
+            }
+        }
+
+        function setupConnection(conn) {
+            connections.push(conn);
+            conn.on('open', () => {
+                setMpStatus(`Connected (${connections.length})`, 'text-emerald-400', 'bg-emerald-400 animate-pulse');
+                logToConsole(`[MP] Player joined: ${conn.peer}`, 'text-emerald-400');
+            });
+            conn.on('data', (data) => {
+                if (data && data.type === 'state') {
+                    const t = remoteTanks[conn.peer] || createRemoteTank(conn.peer);
+                    t.position.set(data.x, 0, data.z);
+                    t.rotation.y = data.rot;
+                }
+            });
+            conn.on('close', () => {
+                connections = connections.filter(c => c !== conn);
+                removeRemoteTank(conn.peer);
+                logToConsole(`[MP] Player left: ${conn.peer}`, 'text-amber-400');
+                if (connections.length === 0) {
+                    setMpStatus(currentRoomId ? `Hosting: ${currentRoomId}` : 'Offline', 'text-sky-400', 'bg-sky-400');
+                }
+            });
+        }
+
+        btnHost.addEventListener('click', () => {
+            if (peer) peer.destroy();
+            const code = 'TANK-' + Math.floor(1000 + Math.random() * 9000);
+            peer = new Peer(code);
+            setMpStatus('Creating room...', 'text-amber-300', 'bg-amber-400');
+
+            peer.on('open', (id) => {
+                currentRoomId = id;
+                setMpStatus(`Hosting: ${id}`, 'text-sky-400', 'bg-sky-400');
+                btnCopyId.classList.remove('hidden');
+                logToConsole(`[MP] Hosting room: ${id}`, 'text-sky-400');
+            });
+            peer.on('connection', (conn) => setupConnection(conn));
+            peer.on('error', (err) => {
+                setMpStatus('Error (see console)', 'text-rose-400', 'bg-rose-500');
+                logToConsole(`[MP ERR] ${err.message}`, 'text-rose-400');
+            });
+        });
+
+        btnCopyId.addEventListener('click', () => {
+            if (!currentRoomId) return;
+            const temp = document.createElement('input');
+            temp.value = currentRoomId;
+            document.body.appendChild(temp);
+            temp.select();
+            document.execCommand('copy');
+            document.body.removeChild(temp);
+            logToConsole(`[MP] Copied room ID: ${currentRoomId}`, 'text-emerald-400');
+        });
+
+        btnJoin.addEventListener('click', () => {
+            const targetId = mpJoinInput.value.trim().toUpperCase();
+            if (!targetId) return;
+            if (peer) peer.destroy();
+            peer = new Peer();
+            setMpStatus(`Joining ${targetId}...`, 'text-amber-300', 'bg-amber-400');
+
+            peer.on('open', () => {
+                const conn = peer.connect(targetId);
+                setupConnection(conn);
+            });
+            peer.on('error', (err) => {
+                setMpStatus('Join failed', 'text-rose-400', 'bg-rose-500');
+                logToConsole(`[MP ERR] ${err.message}`, 'text-rose-400');
+            });
+        });
+
+        // Broadcast local tank state every ~50ms (20 Hz)
+        setInterval(() => {
+            if (connections.length === 0) return;
+            const payload = {
+                type: 'state',
+                x: tank.position.x,
+                z: tank.position.z,
+                rot: tank.rotation.y
+            };
+            connections.forEach(c => {
+                if (c.open) c.send(payload);
+            });
+        }, 50);
+    </script>
+</body>
+</html>
